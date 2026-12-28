@@ -8,10 +8,17 @@ Offline-Kasse für iOS und Android mit Expo SDK 58, React Native, TypeScript (st
 
 ```bash
 npm install
-npx expo start        # QR-Code mit Expo Go scannen oder "i" / "a" für Simulator / Emulator
+npm start             # Simulator / Emulator: danach "i" oder "a" drücken
+npm run start:lan     # echtes Gerät im selben WLAN: QR-Code mit Expo Go scannen
 npm test              # benötigt Node 22.13 oder neuer
 npm run typecheck
 ```
+
+`npm start`, `npm run ios` und `npm run android` nutzen `localhost`. So startet die App auch dann im Simulator,
+wenn die macOS-Firewall eingehende Verbindungen für `node` blockiert. Mit `npx expo start` ohne `--localhost`
+meldet Expo Go in diesem Fall „The network connection was lost“.
+
+`npm run start:lan` braucht eine Firewall-Freigabe für `node`, weil sich das Gerät über das Netzwerk verbindet.
 
 Neu aufsetzen statt übernehmen:
 
