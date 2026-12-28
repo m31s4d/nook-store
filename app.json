@@ -1,14 +1,17 @@
 {
   "expo": {
-    "name": "POS POC",
-    "slug": "pos-poc",
+    "name": "Nook Store",
+    "slug": "nook-store",
     "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.example.pospoc"
+      "bundleIdentifier": "com.grumpy.nookstore",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -32,6 +35,16 @@
     "platforms": [
       "ios",
       "android"
-    ]
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "009325c4-5bb2-4b8e-9f8c-e700ae7d1c22"
+      }
+    }
   }
 }
