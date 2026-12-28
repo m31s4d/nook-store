@@ -1,3 +1,5 @@
+import * as Print from 'expo-print';
+
 import { createNodeDb } from './helpers/nodeDb';
 
 import {
@@ -10,13 +12,17 @@ import { migrate, MIGRATIONS, type Db } from '@/db/schema';
 import { seedIfEmpty } from '@/db/seed';
 import { getBusinessInfo, saveBusinessInfo } from '@/db/settingsRepo';
 import { buildDailyCsv, csvText, escapeCsv } from '@/services/csvExport';
-import { buildDailyReportHtml, buildReceiptHtml } from '@/services/pdfExport';
+import { buildDailyReportHtml, buildReceiptHtml, shareDailyPdf } from '@/services/pdfExport';
 import { EMPTY_CART, selectCart, useCartStore, type Cart } from '@/store/useCartStore';
 
 jest.mock('expo-crypto', () => ({ randomUUID: () => require('crypto').randomUUID() }));
-jest.mock('expo-file-system', () => ({}));
-jest.mock('expo-sharing', () => ({}));
-jest.mock('expo-print', () => ({}));
+jest.mock('expo-file-system', () => ({
+  Paths: { cache: 'cache' },
+  Directory: class { create() {} },
+  File: class { uri = 'file://export'; async move() {} },
+}));
+jest.mock('expo-sharing', () => ({ isAvailableAsync: async () => true, shareAsync: async () => {} }));
+jest.mock('expo-print', () => ({ printToFileAsync: jest.fn(async () => ({ uri: 'file://print' })) }));
 jest.mock('expo-sqlite/kv-store', () => {
   const values = new Map<string, string>();
   return {
@@ -211,11 +217,99 @@ describe('Checkout', () => {
       expect(html).not.toContain('<b>A');
     });
 
+    const dailyHtml = (screenId: string | null = null) => {
+      const filter = { date: '2026-12-26', screenId };
+      return buildDailyReportHtml(
+        getDailyReport(db, filter), getBusinessInfo(db), listOrders(db, filter), listOrderItems(db, filter),
+      );
+    };
+
     it('zeigt alle Kennzahlen im Tagesbericht', () => {
-      const html = buildDailyReportHtml(getDailyReport(db, { date: '2026-12-26', screenId: null }), getBusinessInfo(db));
+      // Nur die Gesamtaufstellung: Produkte stehen auch im Abschnitt "Transaktionen".
+      const html = dailyHtml().split('Transaktionen</h2>')[0];
       for (const text of ['Tagesabschluss 26.12.2026', '42,80\u00A0€', '30,80\u00A0€', '12,00\u00A0€', '36,90\u00A0€', '19\u00A0%', 'Naturseife']) {
         expect(html).toContain(text);
       }
+    });
+
+    /** Sichtbarer Text ohne Tags. Das geschützte Leerzeichen der Beträge bleibt erhalten. */
+    const visibleText = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/[ \t\r\n]+/g, ' ').trim();
+    /** HTML hinter der Überschrift "Transaktionen", ohne Fußzeile; leer, wenn der Abschnitt fehlt. */
+    const transactions = (html: string) =>
+      (html.split(/<h2[^>]*>\s*Transaktionen\s*<\/h2>/)[1] ?? '').split(/<footer|<\/body>/)[0]!;
+    /** Ein Text je Beleg, beginnend mit seiner Überschrift. */
+    const blocks = (html: string) =>
+      visibleText(transactions(html)).split(/(?=\d{4}-\d{4} · )/).map((b) => b.trim()).filter(Boolean);
+
+    it('listet nach den Gesamtaufstellungen jeden Beleg in zeitlicher Reihenfolge mit Überschrift', () => {
+      sell(1, ['Kerze'], 0, 'CARD', at(26, 8)); // zuletzt erfasst, zeitlich zuerst
+      const html = dailyHtml();
+
+      expect(html).toMatch(/<h2[^>]*>\s*Verkaufte Produkte\s*<\/h2>[\s\S]*<h2[^>]*>\s*Transaktionen\s*<\/h2>/);
+      expect(transactions(html)).not.toContain('<h2>Zahlungsarten');
+      expect(blocks(html).map((b) => b.split(' Menge ')[0])).toEqual([
+        '2026-0005 · 08:00 Uhr · Markt 2 · Karte',
+        '2026-0001 · 09:00 Uhr · Markt 1 · Bar',
+        '2026-0002 · 11:00 Uhr · Markt 2 · Karte',
+        '2026-0003 · 23:00 Uhr · Markt 2 · Bar',
+      ]);
+    });
+
+    it('zeigt je Beleg Produkte, Spende und Summe, auch bei einer reinen Spende', () => {
+      const [first = '', second = '', third = ''] = blocks(dailyHtml());
+
+      expect(first).toBe(
+        '2026-0001 · 09:00 Uhr · Markt 1 · Bar Menge Produkt Einzelpreis Brutto ' +
+          '2 Honig 500 g 7,50\u00A0€ 15,00\u00A0€ 1 Kerze 9,90\u00A0€ 9,90\u00A0€ ' +
+          'Spende/Zuwendung 2,00\u00A0€ Summe 26,90\u00A0€',
+      );
+      expect(second).toBe(
+        '2026-0002 · 11:00 Uhr · Markt 2 · Karte Menge Produkt Einzelpreis Brutto ' +
+          '1 Naturseife 5,90\u00A0€ 5,90\u00A0€ Summe 5,90\u00A0€',
+      );
+      expect(third).toBe(
+        '2026-0003 · 23:00 Uhr · Markt 2 · Bar Menge Produkt Einzelpreis Brutto ' +
+          'Spende/Zuwendung 10,00\u00A0€ Summe 10,00\u00A0€',
+      );
+    });
+
+    it('kennzeichnet im Belegblock nur Nettopreise mit "netto"', () => {
+      saveProduct(db, { ...product('Naturseife'), priceType: 'NET' });
+      sell(1, ['Naturseife', 'Kerze'], 0, 'CASH', at(26, 23));
+      const last = blocks(dailyHtml()).at(-1) ?? '';
+
+      expect(last).toContain('1 Naturseife 5,90\u00A0€ netto 7,02\u00A0€');
+      expect(last).toContain('1 Kerze 9,90\u00A0€ 9,90\u00A0€ Summe 16,92\u00A0€');
+    });
+
+    it('zeigt bei Screen-Filter nur dessen Belege, deren Summen die Einnahmen ergeben', () => {
+      const html = dailyHtml(listScreens(db)[1]!.id);
+
+      expect(visibleText(html)).toContain('Einnahmen gesamt 15,90\u00A0€');
+      expect(blocks(html).map((b) => [b.slice(0, 9), b.split(' Summe ')[1]])).toEqual([
+        ['2026-0002', '5,90\u00A0€'],
+        ['2026-0003', '10,00\u00A0€'],
+      ]);
+    });
+
+    it('übernimmt den Screen-Filter beim Teilen des PDFs', async () => {
+      const report = getDailyReport(db, { date: '2026-12-26', screenId: listScreens(db)[1]!.id });
+      await shareDailyPdf(db, report, getBusinessInfo(db));
+      const { html = '' } = jest.mocked(Print.printToFileAsync).mock.lastCall![0]!;
+
+      expect(blocks(html).map((b) => b.slice(0, 9))).toEqual(['2026-0002', '2026-0003']);
+    });
+
+    it('maskiert Produkt- und Screennamen im Abschnitt Transaktionen', () => {
+      createScreen(db, '<i>Stand</i>');
+      saveProduct(db, { ...product('Kerze'), name: '<b>A & B</b>' });
+      sell(2, ['<b>A & B</b>'], 0, 'CASH', at(26, 12));
+      const section = transactions(dailyHtml());
+
+      expect(section).toContain('&lt;b&gt;A &amp; B&lt;/b&gt;');
+      expect(section).toContain('&lt;i&gt;Stand&lt;/i&gt;');
+      expect(section).not.toContain('<b>A');
+      expect(section).not.toContain('<i>');
     });
   });
 });

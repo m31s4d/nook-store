@@ -170,3 +170,14 @@ export function listOrderItems(db: Db, filter: OrderFilter): OrderItem[] {
     filterParams(filter),
   );
 }
+
+/** Ordnet Positionen ihrem Beleg zu. Die Reihenfolge innerhalb eines Belegs bleibt erhalten. */
+export function groupItemsByOrder(items: readonly OrderItem[]): Map<string, OrderItem[]> {
+  const itemsByOrder = new Map<string, OrderItem[]>();
+  for (const item of items) {
+    const list = itemsByOrder.get(item.orderId);
+    if (list) list.push(item);
+    else itemsByOrder.set(item.orderId, [item]);
+  }
+  return itemsByOrder;
+}
