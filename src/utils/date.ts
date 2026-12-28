@@ -29,3 +29,8 @@ export function formatTime(iso: string): string {
   const date = new Date(iso);
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
+
+/** ISO-Zeitstempel (UTC) -> "14:05" in Ortszeit */
+export function formatHourMinute(iso: string): string {
+  return formatTime(iso).slice(0, 5);
+}

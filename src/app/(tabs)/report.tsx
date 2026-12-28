@@ -40,7 +40,7 @@ export default function ReportScreen() {
     try {
       const db = getDb();
       const fresh = getDailyReport(db, { date, screenId });
-      await (type === 'pdf' ? shareDailyPdf(fresh, getBusinessInfo(db)) : shareDailyCsv(db, fresh));
+      await (type === 'pdf' ? shareDailyPdf(db, fresh, getBusinessInfo(db)) : shareDailyCsv(db, fresh));
     } catch (error) {
       showError(error);
     } finally {

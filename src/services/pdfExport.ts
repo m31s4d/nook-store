@@ -1,10 +1,13 @@
 import { File } from 'expo-file-system';
 import * as Print from 'expo-print';
 
-import { PAYMENT_LABELS, type OrderDetails } from '@/db/orderRepo';
+import {
+  groupItemsByOrder, listOrderItems, listOrders, PAYMENT_LABELS, type OrderDetails, type OrderHeader, type OrderItem,
+} from '@/db/orderRepo';
 import type { DailyReport } from '@/db/reportRepo';
+import type { Db } from '@/db/schema';
 import type { BusinessInfo } from '@/db/settingsRepo';
-import { formatDateKey, formatTime } from '@/utils/date';
+import { formatDateKey, formatHourMinute, formatTime } from '@/utils/date';
 import { formatCents } from '@/utils/money';
 import { formatRate, type TaxSummary } from '@/utils/tax';
 
@@ -74,6 +77,14 @@ function page(title: string, body: string, business: BusinessInfo): string {
   header p { margin: 2px 0 0; color: #555; }
   h1 { font-size: 20px; line-height: 1.2; margin: 0 0 4px; }
   h2 { font-size: 12px; margin: 20px 0 4px; break-after: avoid; }
+  h3 { font-size: 11px; margin: 0 0 2px; break-after: avoid; }
+  .receipt { margin-top: 14px; break-inside: avoid; }
+  /* Feste Breiten, damit die Spalten aller Belege untereinander stehen. */
+  .receipt table { table-layout: fixed; }
+  .receipt th:nth-child(1) { width: 11%; }
+  .receipt th:nth-child(3) { width: 20%; }
+  .receipt th:nth-child(4) { width: 17%; }
+  .receipt td { overflow-wrap: anywhere; }
   .meta { color: #555; margin: 0 0 16px; }
   table { width: 100%; border-collapse: collapse; }
   thead { display: table-header-group; }
@@ -95,6 +106,22 @@ ${business.footer ? `<footer>${escapeHtml(business.footer).replace(/\n/g, '<br>'
 const totalRow = (label: string, cents: number) =>
   `<table class="total"><tr><td>${escapeHtml(label)}</td><td class="num">${escapeHtml(formatCents(cents))}</td></tr></table>`;
 
+const unitPrice = (item: OrderItem) => formatCents(item.unitPriceCents) + (item.priceType === 'NET' ? ' netto' : '');
+
+function transactionBlock(order: OrderHeader, items: readonly OrderItem[]): string {
+  const heading = [
+    order.receiptNumber, `${formatHourMinute(order.completedAt)} Uhr`, order.screenName, PAYMENT_LABELS[order.paymentMethod],
+  ].join(' · ');
+  const rows = items.map((i) => [String(i.quantity), i.productName, unitPrice(i), formatCents(i.grossCents)]);
+  if (order.donationCents > 0) rows.push(['', 'Spende/Zuwendung', '', formatCents(order.donationCents)]);
+  return `<section class="receipt"><h3>${escapeHtml(heading)}</h3>
+    ${table(
+      [{ label: 'Menge' }, { label: 'Produkt' }, { label: 'Einzelpreis', numeric: true }, { label: 'Brutto', numeric: true }],
+      rows,
+      ['Summe', '', '', formatCents(order.totalCents)],
+    )}</section>`;
+}
+
 /* ---------- Dokumente ---------- */
 
 export function buildReceiptHtml(order: OrderDetails, business: BusinessInfo): string {
@@ -110,7 +137,7 @@ export function buildReceiptHtml(order: OrderDetails, business: BusinessInfo): s
         order.items.map((i) => [
           String(i.quantity),
           i.productName,
-          formatCents(i.unitPriceCents) + (i.priceType === 'NET' ? ' netto' : ''),
+          unitPrice(i),
           formatRate(i.rateBps),
           formatCents(i.grossCents),
         ]),
@@ -136,7 +163,13 @@ export function buildReceiptHtml(order: OrderDetails, business: BusinessInfo): s
   );
 }
 
-export function buildDailyReportHtml(report: DailyReport, business: BusinessInfo): string {
+export function buildDailyReportHtml(
+  report: DailyReport,
+  business: BusinessInfo,
+  orders: readonly OrderHeader[],
+  items: readonly OrderItem[],
+): string {
+  const itemsByOrder = groupItemsByOrder(items);
   const title = `Tagesabschluss ${formatDateKey(report.filter.date)}`;
   return page(
     title,
@@ -179,7 +212,9 @@ export function buildDailyReportHtml(report: DailyReport, business: BusinessInfo
        ],
        report.products.map((p) => [p.name, String(p.quantity), formatCents(p.netCents), formatCents(p.grossCents)]),
        ['Summe', String(report.itemCount), formatCents(report.netCents), formatCents(report.grossCents)],
-     )}`,
+     )}
+     <h2>Transaktionen</h2>
+     ${orders.map((order) => transactionBlock(order, itemsByOrder.get(order.id) ?? [])).join('')}`,
     business,
   );
 }
@@ -202,5 +237,10 @@ async function sharePdf(html: string, size: typeof A4, fileName: string, dialogT
 export const shareReceiptPdf = (order: OrderDetails, business: BusinessInfo) =>
   sharePdf(buildReceiptHtml(order, business), A5, `Rechnung_${order.receiptNumber}.pdf`, 'Rechnung teilen');
 
-export const shareDailyPdf = (report: DailyReport, business: BusinessInfo) =>
-  sharePdf(buildDailyReportHtml(report, business), A4, dailyFileName(report, 'pdf'), 'Tagesbericht als PDF teilen');
+export const shareDailyPdf = (db: Db, report: DailyReport, business: BusinessInfo) =>
+  sharePdf(
+    buildDailyReportHtml(report, business, listOrders(db, report.filter), listOrderItems(db, report.filter)),
+    A4,
+    dailyFileName(report, 'pdf'),
+    'Tagesbericht als PDF teilen',
+  );

@@ -1,4 +1,6 @@
-import { listOrderItems, listOrders, PAYMENT_LABELS, type OrderFilter, type OrderHeader, type OrderItem } from '@/db/orderRepo';
+import {
+  groupItemsByOrder, listOrderItems, listOrders, PAYMENT_LABELS, type OrderFilter, type OrderHeader, type OrderItem,
+} from '@/db/orderRepo';
 import type { DailyReport } from '@/db/reportRepo';
 import type { Db } from '@/db/schema';
 import { formatDateKey, formatTime } from '@/utils/date';
@@ -28,13 +30,7 @@ export function csvText(value: string): string {
 
 /** Eine Zeile je verkaufter Position (type=SALE) und je Spende (type=DONATION). */
 export function buildDailyCsv(orders: readonly OrderHeader[], items: readonly OrderItem[]): string {
-  const itemsByOrder = new Map<string, OrderItem[]>();
-  for (const item of items) {
-    const list = itemsByOrder.get(item.orderId);
-    if (list) list.push(item);
-    else itemsByOrder.set(item.orderId, [item]);
-  }
-
+  const itemsByOrder = groupItemsByOrder(items);
   const rows: string[][] = [HEADER];
   for (const order of orders) {
     const shared = [
