@@ -1,4 +1,6 @@
-# POS POC
+# Nook Store
+
+Homebrew POS for Art Markets
 
 Offline-Kasse für iOS und Android mit Expo SDK 58, React Native, TypeScript (strict) und SQLite.
 
